@@ -529,7 +529,11 @@ const DashboardPage = () => {
                 label={t('dashboardLostEarnings')}
                 value={finance ? money(finance.lostEarnings) : null}
                 loading={wallet.loading}
-                detail={t('dashboardLostEarningsHint')}
+                detail={
+                  finance?.unmatchedLoss > 0
+                    ? `${t('dashboardLostEarningsRecorded')}: ${money(finance.lostEarningsRecorded)}`
+                    : t('dashboardLostEarningsHint')
+                }
                 color="warning.main"
               />
               <Metric

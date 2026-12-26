@@ -64,16 +64,53 @@ const emptyDay = (date) => ({
   receivedIncome: 0,
   expectedIncome: 0,
   lostEarnings: 0,
+  appliedLoss: 0,
   operatingCost: 0,
   earned: 0,
   result: 0,
 });
+
+const dayNumber = (key) => Date.parse(`${key}T00:00:00Z`) / 86400000;
+
+// Lost earnings reduce expected earnings anywhere in the selected period, not only on the
+// same recorded day: payouts are often recorded once per period and shortfalls on other days.
+// Each loss, oldest first, uses the expected earnings closest in date (same day first, then
+// the nearest day, earlier day on a tie). The deduction is shown on the day the expected
+// earnings were recorded, so daily bars never go below zero and add up to the period total.
+// Received income is already net of shortfalls, so losses never reduce it.
+const applyLosses = (days) => {
+  const sorted = [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const remaining = new Map(sorted.map((daily) => [daily.date, daily.expectedIncome]));
+  let unmatched = 0;
+  sorted
+    .filter((daily) => daily.lostEarnings > 0)
+    .forEach((lossDay) => {
+      let loss = lossDay.lostEarnings;
+      const target = dayNumber(lossDay.date);
+      const candidates = sorted
+        .filter((daily) => remaining.get(daily.date) > 0)
+        .map((daily) => ({ daily, distance: Math.abs(dayNumber(daily.date) - target) }))
+        .sort((a, b) => a.distance - b.distance || a.daily.date.localeCompare(b.daily.date));
+      candidates.forEach(({ daily }) => {
+        if (loss <= 0) {
+          return;
+        }
+        const applied = Math.min(loss, remaining.get(daily.date));
+        remaining.set(daily.date, remaining.get(daily.date) - applied);
+        daily.appliedLoss += applied;
+        loss -= applied;
+      });
+      unmatched += loss;
+    });
+  return unmatched;
+};
 
 export const aggregateWallet = (records, settings = {}, currency = 'MAD') => {
   const totals = {
     receivedIncome: 0,
     expectedIncome: 0,
     lostEarnings: 0,
+    lostEarningsRecorded: 0,
     operatingCost: 0,
     advance: 0,
     household: 0,
@@ -134,11 +171,12 @@ export const aggregateWallet = (records, settings = {}, currency = 'MAD') => {
       }
     }
   });
+  totals.lostEarningsRecorded = totals.lostEarnings;
+  totals.unmatchedLoss = applyLosses(days);
+  // Only the part of lost earnings that reduced expected earnings is reported as lost.
+  totals.lostEarnings = totals.lostEarningsRecorded - totals.unmatchedLoss;
   days.forEach((daily) => {
-    // Received remittances are already net. Cancel only expected income on the same day.
-    const appliedLoss = Math.min(daily.expectedIncome, daily.lostEarnings);
-    totals.unmatchedLoss += daily.lostEarnings - appliedLoss;
-    daily.earned = daily.receivedIncome + daily.expectedIncome - appliedLoss;
+    daily.earned = daily.receivedIncome + daily.expectedIncome - daily.appliedLoss;
     daily.result = daily.earned - daily.operatingCost;
     totals.earned += daily.earned;
     totals.result += daily.result;
