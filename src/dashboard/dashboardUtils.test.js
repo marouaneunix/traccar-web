@@ -37,13 +37,82 @@ test('already received driver payments are not reduced a second time', () => {
   assert.equal(result.complete, false);
 });
 
-test('deductions match expected earnings on the same recorded day only', () => {
+const on = (day) => ({ recordDate: `2026-10-${day}T12:00:00Z` });
+
+test('lost earnings on another day still reduce expected earnings in the period', () => {
   const result = aggregateWallet([
     record('expected', 440, 'Expected earnings'),
-    record('lost', -440, 'Lost earnings', { recordDate: '2026-10-09T12:00:00Z' }),
+    record('lost', -440, 'Lost earnings', on('09')),
   ]);
-  assert.equal(result.earned, 440);
-  assert.equal(result.unmatchedLoss, 440);
+  assert.equal(result.earned, 0);
+  assert.equal(result.lostEarnings, 440);
+  assert.equal(result.unmatchedLoss, 0);
+  assert.equal(result.complete, true);
+});
+
+test('a period payout is reduced by shortfalls recorded on other days', () => {
+  const result = aggregateWallet([
+    record('payout', 4400, 'Expected earnings', on('10')),
+    record('sunday', -440, 'Lost earnings', on('04')),
+    record('sick', -440, 'Lost earnings', on('07')),
+    record('repair', -100, 'Operating cost', on('06')),
+  ]);
+  assert.equal(result.expectedIncome, 4400);
+  assert.equal(result.lostEarnings, 880);
+  assert.equal(result.lostEarningsRecorded, 880);
+  assert.equal(result.earned, 3520);
+  assert.equal(result.result, 3420);
+  assert.equal(result.complete, true);
+  const payoutDay = result.days.find((day) => day.date === '2026-10-10');
+  assert.equal(payoutDay.earned, 3520);
+  assert.equal(payoutDay.appliedLoss, 880);
+  const lossDay = result.days.find((day) => day.date === '2026-10-04');
+  assert.equal(lossDay.earned, 0);
+  assert.equal(lossDay.lostEarnings, 440);
+});
+
+test('the lost earnings card only counts what was actually subtracted', () => {
+  const result = aggregateWallet([
+    record('expected', 300, 'Expected earnings', on('10')),
+    record('lost', -440, 'Lost earnings', on('12')),
+  ]);
+  assert.equal(result.earned, 0);
+  assert.equal(result.lostEarnings, 300);
+  assert.equal(result.lostEarningsRecorded, 440);
+  assert.equal(result.unmatchedLoss, 140);
+  assert.equal(result.expectedIncome - result.lostEarnings, result.earned);
+  assert.equal(result.complete, false);
+});
+
+test('each loss uses the closest expected earnings, so daily bars stay sensible', () => {
+  const result = aggregateWallet([
+    record('first', 4400, 'Expected earnings', on('10')),
+    record('second', 4400, 'Expected earnings', on('20')),
+    record('lost', -440, 'Lost earnings', on('18')),
+    record('tie', -100, 'Lost earnings', on('15')),
+  ]);
+  assert.equal(result.earned, 8260);
+  const byDate = Object.fromEntries(result.days.map((day) => [day.date, day]));
+  assert.equal(byDate['2026-10-20'].earned, 3960);
+  assert.equal(byDate['2026-10-10'].earned, 4300);
+  assert.equal(
+    result.days.reduce((sum, day) => sum + day.earned, 0),
+    result.earned,
+  );
+  assert.ok(result.days.every((day) => day.earned >= 0));
+});
+
+test('a loss larger than the closest expected earnings spills to the next closest', () => {
+  const result = aggregateWallet([
+    record('near', 200, 'Expected earnings', on('11')),
+    record('far', 1000, 'Expected earnings', on('01')),
+    record('lost', -500, 'Lost earnings', on('12')),
+  ]);
+  const byDate = Object.fromEntries(result.days.map((day) => [day.date, day]));
+  assert.equal(byDate['2026-10-11'].earned, 0);
+  assert.equal(byDate['2026-10-01'].earned, 700);
+  assert.equal(result.earned, 700);
+  assert.equal(result.unmatchedLoss, 0);
 });
 
 test('unknown costs, foreign currency, uncleared records, and transfers cannot silently become costs', () => {
