@@ -8,11 +8,15 @@
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@expo-google-fonts/roboto": "^0.4.3",
+    "@fortawesome/fontawesome-svg-core": "^7.2.0",
+    "@fortawesome/free-solid-svg-icons": "^7.2.0",
+    "@fortawesome/react-fontawesome": "^3.2.0",
     "@mapbox/mapbox-gl-draw": "^1.5.2",
     "@mapbox/mapbox-gl-rtl-text": "^0.4.0",
     "@material-symbols/svg-600": "^0.51.0",
     "@mui/icons-material": "^9.6.0",
     "@mui/material": "^9.5.0",
+    "@mui/x-date-pickers": "^9.15.0",
     "@reduxjs/toolkit": "^2.16.0",
     "@tmcw/togeojson": "^7.1.4",
     "@turf/circle": "^7.5.1",
@@ -48,7 +52,8 @@
     "build": "vite build",
     "generate-pwa-assets": "pwa-assets-generator --preset minimal public/logo.svg",
     "lint": "eslint --max-warnings 0 .",
-    "lint:fix": "eslint --fix --max-warnings 0 ."
+    "lint:fix": "eslint --fix --max-warnings 0 .",
+    "test:dashboard": "node --test src/dashboard/dashboardUtils.test.js"
   },
   "browserslist": {
     "production": [
