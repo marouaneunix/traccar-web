@@ -1,35 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import {
-  FormControl,
-  IconButton,
-  InputAdornment,
-  InputLabel,
-  Select,
-  MenuItem,
-  Button,
-  TextField,
-  Typography,
-} from '@mui/material';
+import { Button, TextField, Typography } from '@mui/material';
 import { useDispatch, useSelector } from 'react-redux';
 import dayjs from 'dayjs';
-import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
-import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { useTranslation } from '../../common/components/LocalizationProvider';
 import useReportStyles from '../common/useReportStyles';
+import ReportDateRangePicker from './ReportDateRangePicker';
 import SplitButton from '../../common/components/SplitButton';
 import SelectField from '../../common/components/SelectField';
 import { useRestriction } from '../../common/util/permissions';
 import { deviceEquality } from '../../common/util/deviceEquality';
 import { reportsActions } from '../../store';
 
-const getPeriodRange = (period) => {
-  const now = dayjs();
-  if (period === 'custom') {
-    return [now.subtract(1, 'hour').toISOString(), now.toISOString()];
-  }
-  return [now.startOf(period).toISOString(), now.endOf(period).toISOString()];
-};
+const getTodayRange = () => [
+  dayjs().startOf('day').toISOString(),
+  dayjs().endOf('day').toISOString(),
+];
 
 export const updateReportParams = (searchParams, setSearchParams, key, values) => {
   const newParams = new URLSearchParams(searchParams);
@@ -51,7 +37,6 @@ const ReportFilter = ({ children, onShow, onExport, onSchedule, deviceType, load
 
   const devices = useSelector((state) => state.devices.items, deviceEquality(['id', 'name']));
   const groups = useSelector((state) => state.groups.items);
-  const savedPeriod = useSelector((state) => state.reports.period);
   const savedRange = useSelector((state) => state.reports.range);
   const deviceList = useMemo(
     () => [
@@ -72,13 +57,8 @@ const ReportFilter = ({ children, onShow, onExport, onSchedule, deviceType, load
   const groupIds = useMemo(() => searchParams.getAll('groupId').map(Number), [searchParams]);
   const from = searchParams.get('from');
   const to = searchParams.get('to');
-  const [period, setPeriod] = useState(
-    searchParams.get('period') || (from && to ? 'custom' : savedPeriod),
-  );
   const [range, setRange] = useState(() =>
-    from && to
-      ? [from, to]
-      : (searchParams.has('period') ? null : savedRange) || getPeriodRange(period),
+    from && to ? [from, to] : savedRange || getTodayRange(),
   );
   const [selectedOption, setSelectedOption] = useState('json');
 
@@ -128,33 +108,18 @@ const ReportFilter = ({ children, onShow, onExport, onSchedule, deviceType, load
     }
   }, [deviceIds, groupIds, from, to, onShow]);
 
-  const dateFormat = new Intl.DateTimeFormat(undefined, {
-    year: 'numeric',
-    month: period === 'month' ? 'long' : 'short',
-    day: period === 'month' ? undefined : 'numeric',
-  });
-  const periodLabel =
-    period === 'custom' || !validRange
-      ? t('reportCustom')
-      : dateFormat.formatRange(selectedFrom.toDate(), selectedTo.toDate());
+  useEffect(() => {
+    if (from && to) {
+      setRange([from, to]);
+    }
+  }, [from, to]);
 
   const showReport = () => {
-    dispatch(reportsActions.updatePeriod({ period, range }));
+    dispatch(reportsActions.updatePeriod({ period: 'custom', range }));
     const newParams = new URLSearchParams(searchParams);
-    newParams.set('period', period);
     newParams.set('from', selectedFrom.toISOString());
     newParams.set('to', selectedTo.toISOString());
     setSearchParams(newParams, { replace: true });
-  };
-
-  const shiftPeriod = (direction) => {
-    const offset = selectedTo.diff(selectedFrom) * direction;
-    const start =
-      period === 'custom'
-        ? selectedFrom.add(offset, 'millisecond')
-        : selectedFrom.add(direction, period).startOf(period);
-    const end = period === 'custom' ? selectedTo.add(offset, 'millisecond') : start.endOf(period);
-    setRange([start.toISOString(), end.toISOString()]);
   };
 
   const onSelected = (type) => {
@@ -241,76 +206,16 @@ const ReportFilter = ({ children, onShow, onExport, onSchedule, deviceType, load
         </div>
       )}
       {selectedOption !== 'schedule' ? (
-        <>
-          <div className={classes.filterItem} style={{ flexBasis: 220 }}>
-            <FormControl fullWidth>
-              <InputLabel shrink>{t('reportPeriod')}</InputLabel>
-              <Select
-                label={t('reportPeriod')}
-                value=""
-                displayEmpty
-                renderValue={() => periodLabel}
-                onChange={(e) => {
-                  setPeriod(e.target.value);
-                  if (e.target.value !== 'custom') {
-                    setRange(getPeriodRange(e.target.value));
-                  }
-                }}
-                startAdornment={
-                  <InputAdornment position="start">
-                    <IconButton
-                      edge="start"
-                      size="small"
-                      disabled={loading || !validRange}
-                      onClick={() => shiftPeriod(-1)}
-                    >
-                      <ChevronLeftIcon />
-                    </IconButton>
-                  </InputAdornment>
-                }
-                endAdornment={
-                  <InputAdornment position="end">
-                    <IconButton
-                      edge="end"
-                      size="small"
-                      disabled={loading || !validRange}
-                      onClick={() => shiftPeriod(1)}
-                    >
-                      <ChevronRightIcon />
-                    </IconButton>
-                  </InputAdornment>
-                }
-              >
-                <MenuItem value="day">{t('reportToday')}</MenuItem>
-                <MenuItem value="week">{t('reportThisWeek')}</MenuItem>
-                <MenuItem value="month">{t('reportThisMonth')}</MenuItem>
-                <MenuItem value="custom">{t('reportCustom')}</MenuItem>
-              </Select>
-            </FormControl>
-          </div>
-          {period === 'custom' && (
-            <div className={classes.filterItem}>
-              <TextField
-                label={t('reportFrom')}
-                type="datetime-local"
-                value={range[0] ? selectedFrom.locale('en').format('YYYY-MM-DDTHH:mm') : ''}
-                onChange={(e) => setRange([e.target.value, range[1]])}
-                fullWidth
-              />
-            </div>
-          )}
-          {period === 'custom' && (
-            <div className={classes.filterItem}>
-              <TextField
-                label={t('reportTo')}
-                type="datetime-local"
-                value={range[1] ? selectedTo.locale('en').format('YYYY-MM-DDTHH:mm') : ''}
-                onChange={(e) => setRange([range[0], e.target.value])}
-                fullWidth
-              />
-            </div>
-          )}
-        </>
+        <div className={classes.filterDateRange}>
+          <ReportDateRangePicker
+            value={
+              validRange
+                ? [selectedFrom, selectedTo]
+                : [dayjs().startOf('day'), dayjs().endOf('day')]
+            }
+            onChange={([start, end]) => setRange([start.toISOString(), end.toISOString()])}
+          />
+        </div>
       ) : (
         <>
           <div className={classes.filterItem}>
