@@ -33,7 +33,7 @@ const ReportsMenu = () => {
     }
     const params = new URLSearchParams();
     if (path === '/reports/chart' || path === '/reports/route' || path === '/replay') {
-      const [firstDeviceId] = deviceIds;
+      const firstDeviceId = deviceIds.find((deviceId) => deviceId !== 'all');
       if (firstDeviceId != null) {
         params.append('deviceId', firstDeviceId);
       }
@@ -119,7 +119,9 @@ const ReportsMenu = () => {
             title={t('statisticsTitle')}
             link="/reports/statistics"
             icon={<BarChartIcon />}
-            selected={location.pathname === '/reports/statistics'}
+            selected={['/reports/statistics', '/reports/device-statistics'].includes(
+              location.pathname,
+            )}
           />
         )}
         {admin && (

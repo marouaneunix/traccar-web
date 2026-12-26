@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   useMediaQuery,
   Select,
@@ -7,19 +7,14 @@ import {
   Button,
   TextField,
   Link,
-  Snackbar,
+  Alert,
   IconButton,
   Tooltip,
-  Box,
-  InputAdornment,
 } from '@mui/material';
 import CountryFlag from 'react-country-flag';
 import { makeStyles } from 'tss-react/mui';
-import CloseIcon from '@mui/icons-material/Close';
 import VpnLockIcon from '@mui/icons-material/VpnLock';
 import QrCode2Icon from '@mui/icons-material/QrCode2';
-import VisibilityIcon from '@mui/icons-material/Visibility';
-import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import { useTheme } from '@mui/material/styles';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
@@ -35,8 +30,8 @@ import {
 } from '../common/components/NativeInterface';
 import LogoImage from './LogoImage';
 import { useCatch } from '../reactHelper';
-import QrCodeDialog from '../common/components/QrCodeDialog';
-import fetchOrThrow from '../common/util/fetchOrThrow';
+import ServerQrCodeDialog from '../common/components/ServerQrCodeDialog';
+import PasswordField from '../common/components/PasswordField';
 
 const useStyles = makeStyles()((theme) => ({
   options: {
@@ -65,6 +60,9 @@ const useStyles = makeStyles()((theme) => ({
   link: {
     cursor: 'pointer',
   },
+  flag: {
+    marginRight: theme.spacing(1),
+  },
 }));
 
 const LoginPage = () => {
@@ -85,8 +83,8 @@ const LoginPage = () => {
 
   const [email, setEmail] = usePersistedState('loginEmail', '');
   const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [code, setCode] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [showServerTooltip, setShowServerTooltip] = useState(false);
   const [showQr, setShowQr] = useState(false);
 
@@ -106,12 +104,13 @@ const LoginPage = () => {
   const [announcementShown, setAnnouncementShown] = useState(false);
   const announcement = useSelector((state) => state.session.server.announcement);
 
-  const handlePasswordLogin = async (event) => {
+  const handlePasswordLogin = useCatch(async (event) => {
     event.preventDefault();
-    setFailed(false);
+    setSubmitting(true);
     try {
+      setFailed(false);
       const query = `email=${encodeURIComponent(email)}&password=${encodeURIComponent(password)}`;
-      const response = await fetch('/api/session', {
+      const response = await fetch('api/session', {
         method: 'POST',
         body: new URLSearchParams(code.length ? `${query}&code=${code}` : query),
       });
@@ -124,30 +123,38 @@ const LoginPage = () => {
         navigate(target, { replace: true });
       } else if (response.status === 401 && response.headers.get('WWW-Authenticate') === 'TOTP') {
         setCodeEnabled(true);
+      } else if (response.status === 401) {
+        setFailed(true);
       } else {
         throw Error(await response.text());
       }
-    } catch {
-      setFailed(true);
-      setPassword('');
+    } finally {
+      setSubmitting(false);
     }
-  };
-
-  const handleTokenLogin = useCatch(async (token) => {
-    const response = await fetchOrThrow(`/api/session?token=${encodeURIComponent(token)}`);
-    const user = await response.json();
-    dispatch(sessionActions.updateUser(user));
-    navigate('/');
   });
 
+  const handleTokenLogin = useCatch(async (token) => {
+    const response = await fetch(`api/session?token=${encodeURIComponent(token)}`);
+    if (response.ok) {
+      const user = await response.json();
+      dispatch(sessionActions.updateUser(user));
+      navigate('/');
+    } else if (response.status === 401) {
+      nativePostMessage('logout');
+    }
+  });
+
+  const handleTokenLoginRef = useRef(handleTokenLogin);
+  handleTokenLoginRef.current = handleTokenLogin;
+
   const handleOpenIdLogin = () => {
-    document.location = '/api/session/openid/auth';
+    document.location = 'api/session/openid/auth';
   };
 
   useEffect(() => nativePostMessage('authentication'), []);
 
   useEffect(() => {
-    const listener = (token) => handleTokenLogin(token);
+    const listener = (token) => handleTokenLoginRef.current(token);
     handleLoginTokenListeners.add(listener);
     return () => handleLoginTokenListeners.delete(listener);
   }, []);
@@ -183,9 +190,9 @@ const LoginPage = () => {
             <Select value={language} onChange={(e) => setLocalLanguage(e.target.value)}>
               {languageList.map((it) => (
                 <MenuItem key={it.code} value={it.code}>
-                  <Box component="span" sx={{ mr: 1 }}>
+                  <span className={classes.flag}>
                     <CountryFlag countryCode={it.country} svg />
-                  </Box>
+                  </span>
                   {it.name}
                 </MenuItem>
               ))}
@@ -196,6 +203,11 @@ const LoginPage = () => {
       <div className={classes.container}>
         {useMediaQuery(theme.breakpoints.down('lg')) && (
           <LogoImage color={theme.palette.primary.main} />
+        )}
+        {!!announcement && !announcementShown && (
+          <Alert severity="info" onClose={() => setAnnouncementShown(true)}>
+            {announcement}
+          </Alert>
         )}
         {!openIdForced && (
           <>
@@ -210,31 +222,15 @@ const LoginPage = () => {
               onChange={(e) => setEmail(e.target.value)}
               helperText={failed && 'Invalid username or password'}
             />
-            <TextField
+            <PasswordField
               required
               error={failed}
               label={t('userPassword')}
               name="password"
               value={password}
-              type={showPassword ? 'text' : 'password'}
               autoComplete="current-password"
               autoFocus={!!email}
               onChange={(e) => setPassword(e.target.value)}
-              slotProps={{
-                input: {
-                  endAdornment: (
-                    <InputAdornment position="end">
-                      <IconButton
-                        onClick={() => setShowPassword(!showPassword)}
-                        edge="end"
-                        size="small"
-                      >
-                        {showPassword ? <VisibilityOffIcon /> : <VisibilityIcon />}
-                      </IconButton>
-                    </InputAdornment>
-                  ),
-                },
-              }}
             />
             {codeEnabled && (
               <TextField
@@ -252,14 +248,19 @@ const LoginPage = () => {
               type="submit"
               variant="contained"
               color="secondary"
-              disabled={!email || !password || (codeEnabled && !code)}
+              disabled={submitting || !email || !password || (codeEnabled && !code)}
             >
               {t('loginLogin')}
             </Button>
           </>
         )}
         {openIdEnabled && (
-          <Button onClick={() => handleOpenIdLogin()} variant="contained" color="secondary">
+          <Button
+            onClick={() => handleOpenIdLogin()}
+            variant="contained"
+            color="secondary"
+            disabled={submitting}
+          >
             {t('loginOpenId')}
           </Button>
         )}
@@ -288,16 +289,7 @@ const LoginPage = () => {
           </div>
         )}
       </div>
-      <QrCodeDialog open={showQr} onClose={() => setShowQr(false)} />
-      <Snackbar
-        open={!!announcement && !announcementShown}
-        message={announcement}
-        action={
-          <IconButton size="small" color="inherit" onClick={() => setAnnouncementShown(true)}>
-            <CloseIcon fontSize="small" />
-          </IconButton>
-        }
-      />
+      <ServerQrCodeDialog open={showQr} onClose={() => setShowQr(false)} />
     </LoginLayout>
   );
 };

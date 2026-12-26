@@ -1,8 +1,16 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
-import { useTheme } from '@mui/material/styles';
-import { IconButton, Table, TableBody, TableCell, TableHead, TableRow } from '@mui/material';
+import {
+  IconButton,
+  Checkbox,
+  FormControlLabel,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+} from '@mui/material';
 import GpsFixedIcon from '@mui/icons-material/GpsFixed';
 import LocationSearchingIcon from '@mui/icons-material/LocationSearching';
 import RouteIcon from '@mui/icons-material/Route';
@@ -18,10 +26,12 @@ import ReportFilter from './components/ReportFilter';
 import { useAttributePreference, usePreference } from '../common/util/preferences';
 import { useTranslation } from '../common/components/LocalizationProvider';
 import PageLayout from '../common/components/PageLayout';
+import SelectField from '../common/components/SelectField';
 import ReportsMenu from './components/ReportsMenu';
 import ColumnSelect from './components/ColumnSelect';
+import ResizeHandle from './components/ResizeHandle';
 import usePersistedState from '../common/util/usePersistedState';
-import { useCatch, useEffectAsync } from '../reactHelper';
+import { useCatch, useCatchCallback, useAsyncTask } from '../reactHelper';
 import useReportStyles from './common/useReportStyles';
 import MapView from '../map/core/MapView';
 import MapRoutePath from '../map/MapRoutePath';
@@ -33,7 +43,8 @@ import MapGeofence from '../map/MapGeofence';
 import scheduleReport from './common/scheduleReport';
 import MapScale from '../map/MapScale';
 import fetchOrThrow from '../common/util/fetchOrThrow';
-import exportExcel from '../common/util/exportExcel';
+import useReportExport from './common/useReportExport';
+import { useRestriction } from '../common/util/permissions';
 import { deviceEquality } from '../common/util/deviceEquality';
 
 const columnsArray = [
@@ -49,6 +60,7 @@ const columnsArray = [
   ['duration', 'reportDuration'],
   ['spentFuel', 'reportSpentFuel'],
   ['driverName', 'sharedDriver'],
+  ['business', 'sharedType'],
 ];
 const columnsMap = new Map(columnsArray);
 
@@ -56,7 +68,8 @@ const TripReportPage = () => {
   const navigate = useNavigate();
   const { classes } = useReportStyles();
   const t = useTranslation();
-  const theme = useTheme();
+  const exportReport = useReportExport();
+  const readonly = useRestriction('readonly');
 
   const devices = useSelector((state) => state.devices.items, deviceEquality(['id', 'name']));
 
@@ -71,12 +84,17 @@ const TripReportPage = () => {
     'distance',
     'averageSpeed',
   ]);
+  const [tripType, setTripType] = useState(null);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
   const [selectedItem, setSelectedItem] = useState(null);
   const [route, setRoute] = useState(null);
 
-  const createMarkers = () => [
+  const filteredItems = items.filter(
+    (item) => !tripType || item.business === (tripType === 'business'),
+  );
+
+  const markers = selectedItem && [
     {
       latitude: selectedItem.startLat,
       longitude: selectedItem.startLon,
@@ -89,40 +107,54 @@ const TripReportPage = () => {
     },
   ];
 
-  useEffectAsync(async () => {
-    if (selectedItem) {
-      const query = new URLSearchParams({
-        deviceId: selectedItem.deviceId,
-        from: selectedItem.startTime,
-        to: selectedItem.endTime,
-      });
-      const response = await fetchOrThrow(`/api/reports/route?${query.toString()}`, {
-        headers: { Accept: 'application/json' },
-      });
-      setRoute(await response.json());
-    } else {
-      setRoute(null);
-    }
-  }, [selectedItem]);
+  useAsyncTask(
+    async ({ signal }) => {
+      if (selectedItem) {
+        const query = new URLSearchParams({
+          deviceId: selectedItem.deviceId,
+          from: selectedItem.startTime,
+          to: selectedItem.endTime,
+        });
+        const response = await fetchOrThrow(`api/reports/route?${query.toString()}`, {
+          headers: { Accept: 'application/json' },
+          signal,
+        });
+        setRoute(await response.json());
+      } else {
+        setRoute(null);
+      }
+    },
+    [selectedItem],
+  );
 
-  const onShow = useCatch(async ({ deviceIds, groupIds, from, to }) => {
+  const onShow = useCatchCallback(async ({ deviceIds, groupIds, from, to }) => {
     const query = new URLSearchParams({ from, to });
     deviceIds.forEach((deviceId) => query.append('deviceId', deviceId));
     groupIds.forEach((groupId) => query.append('groupId', groupId));
     setLoading(true);
     try {
-      const response = await fetchOrThrow(`/api/reports/trips?${query.toString()}`, {
+      const response = await fetchOrThrow(`api/reports/trips?${query.toString()}`, {
         headers: { Accept: 'application/json' },
       });
       setItems(await response.json());
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  const onBusinessChange = useCatch(async (item, business) => {
+    await fetchOrThrow(`api/positions/${item.startPositionId}/business?business=${business}`, {
+      method: 'PUT',
+    });
+    setItems((previous) =>
+      previous.map((entry) => (entry === item ? { ...entry, business } : entry)),
+    );
+    setSelectedItem(null);
   });
 
-  const onExport = useCatch(async () => {
+  const onExport = useCatch(async (options) => {
     const sheets = new Map();
-    items.forEach((item) => {
+    filteredItems.forEach((item) => {
       const deviceName = devices[item.deviceId].name;
       if (!sheets.has(deviceName)) {
         sheets.set(deviceName, []);
@@ -154,7 +186,7 @@ const TripReportPage = () => {
       });
       sheets.get(deviceName).push(row);
     });
-    await exportExcel(t('reportTrips'), 'trips.xlsx', sheets, theme);
+    await exportReport(t('reportTrips'), 'trips', sheets, options);
   });
 
   const onSchedule = useCatch(async (deviceIds, groupIds, report) => {
@@ -179,6 +211,8 @@ const TripReportPage = () => {
     switch (key) {
       case 'deviceId':
         return devices[value].name;
+      case 'business':
+        return t(value ? 'positionBusiness' : 'reportPrivate');
       case 'startTime':
       case 'endTime':
         return formatTime(value, 'minutes');
@@ -214,19 +248,22 @@ const TripReportPage = () => {
     <PageLayout menu={<ReportsMenu />} breadcrumbs={['reportTitle', 'reportTrips']}>
       <div className={classes.container}>
         {selectedItem && (
-          <div className={classes.containerMap}>
-            <MapView>
-              <MapGeofence />
-              {route && (
-                <>
-                  <MapRoutePath positions={route} />
-                  <MapMarkers markers={createMarkers()} />
-                  <MapCamera positions={route} />
-                </>
-              )}
-            </MapView>
-            <MapScale />
-          </div>
+          <>
+            <div className={classes.containerMap}>
+              <MapView>
+                <MapGeofence />
+                {route && (
+                  <>
+                    <MapRoutePath positions={route} />
+                    <MapMarkers markers={markers} />
+                    <MapCamera positions={route} />
+                  </>
+                )}
+              </MapView>
+              <MapScale />
+            </div>
+            <ResizeHandle />
+          </>
         )}
         <div className={classes.containerMain}>
           <div className={classes.header}>
@@ -236,7 +273,23 @@ const TripReportPage = () => {
               onSchedule={onSchedule}
               deviceType="multiple"
               loading={loading}
+              formats={['xlsx', 'pdf']}
             >
+              <div className={classes.filterItem}>
+                <SelectField
+                  fullWidth
+                  label={t('sharedType')}
+                  value={tripType}
+                  data={[
+                    { id: 'business', name: t('positionBusiness') },
+                    { id: 'private', name: t('reportPrivate') },
+                  ]}
+                  onChange={(event) => {
+                    setTripType(event.target.value);
+                    setSelectedItem(null);
+                  }}
+                />
+              </div>
               <ColumnSelect columns={columns} setColumns={setColumns} columnsArray={columnsArray} />
             </ReportFilter>
           </div>
@@ -252,7 +305,7 @@ const TripReportPage = () => {
             </TableHead>
             <TableBody>
               {!loading ? (
-                items.map((item) => (
+                filteredItems.map((item) => (
                   <TableRow key={item.startPositionId}>
                     <TableCell className={classes.columnAction} padding="none">
                       <div className={classes.columnActionContainer}>
@@ -272,7 +325,25 @@ const TripReportPage = () => {
                     </TableCell>
                     <TableCell>{devices[item.deviceId].name}</TableCell>
                     {columns.map((key) => (
-                      <TableCell key={key}>{formatValue(item, key)}</TableCell>
+                      <TableCell key={key}>
+                        {key === 'business' && !readonly ? (
+                          <FormControlLabel
+                            sx={{ display: 'flex' }}
+                            label={t('positionBusiness')}
+                            slotProps={{ typography: { variant: 'body2' } }}
+                            control={
+                              <Checkbox
+                                size="small"
+                                sx={{ py: 0 }}
+                                checked={item.business}
+                                onChange={(event) => onBusinessChange(item, event.target.checked)}
+                              />
+                            }
+                          />
+                        ) : (
+                          formatValue(item, key)
+                        )}
+                      </TableCell>
                     ))}
                   </TableRow>
                 ))

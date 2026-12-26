@@ -27,7 +27,7 @@ const GeofencesList = ({ onGeofenceSelected }) => {
   const items = useSelector((state) => state.geofences.items);
 
   const refreshGeofences = useCatchCallback(async () => {
-    const response = await fetchOrThrow('/api/geofences');
+    const response = await fetchOrThrow('api/geofences');
     dispatch(geofencesActions.refresh(await response.json()));
   }, [dispatch]);
 
@@ -41,7 +41,7 @@ const GeofencesList = ({ onGeofenceSelected }) => {
               itemId={item.id}
               editPath="/settings/geofence"
               endpoint="geofences"
-              setTimestamp={refreshGeofences}
+              onReload={refreshGeofences}
             />
           </ListItemButton>
           {index < list.length - 1 ? <Divider /> : null}

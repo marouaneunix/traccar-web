@@ -14,8 +14,10 @@ import {
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { useTranslation } from '../common/components/LocalizationProvider';
 import PageLayout from '../common/components/PageLayout';
+import RemoveDialog from '../common/components/RemoveDialog';
+import QrCodeDialog from '../common/components/QrCodeDialog';
 import SettingsMenu from './components/SettingsMenu';
-import { useCatchCallback } from '../reactHelper';
+import { useAsyncTask, useCatchCallback } from '../reactHelper';
 import useSettingsStyles from './common/useSettingsStyles';
 import fetchOrThrow from '../common/util/fetchOrThrow';
 
@@ -24,51 +26,87 @@ const SharePage = () => {
   const { classes } = useSettingsStyles();
   const t = useTranslation();
 
-  const { id } = useParams();
+  const { type, id } = useParams();
 
-  const device = useSelector((state) => state.devices.items[id]);
-
-  const [expiration, setExpiration] = useState(
-    dayjs().add(1, 'week').locale('en').format('YYYY-MM-DD'),
+  const item = useSelector((state) =>
+    type === 'group' ? state.groups.items[id] : state.devices.items[id],
   );
-  const [link, setLink] = useState();
+
+  const [expiration, setExpiration] = useState(() =>
+    dayjs().add(1, 'week').locale('en').format('YYYY-MM-DDTHH:mm'),
+  );
+  const [share, setShare] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [removing, setRemoving] = useState(false);
+  const [showQr, setShowQr] = useState(false);
+  const link = share ? `${document.baseURI}?token=${share.token}` : '';
+
+  useAsyncTask(
+    async ({ signal }) => {
+      const response = await fetch(`api/share/${type}?${type}Id=${id}`, { signal });
+      if (response.ok) {
+        setShare(await response.json());
+      } else if (response.status !== 404) {
+        throw new Error(await response.text());
+      }
+      setLoading(false);
+    },
+    [id, type],
+  );
 
   const handleShare = useCatchCallback(async () => {
     const expirationTime = dayjs(expiration).toISOString();
-    const response = await fetchOrThrow('/api/devices/share', {
+    const response = await fetchOrThrow(`api/share/${type}`, {
       method: 'POST',
-      body: new URLSearchParams(`deviceId=${id}&expiration=${expirationTime}`),
+      body: new URLSearchParams(`${type}Id=${id}&expiration=${expirationTime}`),
     });
-    const token = await response.text();
-    setLink(`${window.location.origin}?token=${token}`);
-  }, [id, expiration, setLink]);
+    setShare(await response.json());
+  }, [id, expiration, type]);
 
   return (
-    <PageLayout menu={<SettingsMenu />} breadcrumbs={['deviceShare']}>
+    <PageLayout menu={<SettingsMenu />} breadcrumbs={['sharedShare']}>
       <Container maxWidth="xs" className={classes.container}>
         <Accordion defaultExpanded>
           <AccordionSummary expandIcon={<ExpandMoreIcon />}>
             <Typography variant="subtitle1">{t('sharedRequired')}</Typography>
           </AccordionSummary>
           <AccordionDetails className={classes.details}>
-            <TextField value={device.name} label={t('sharedDevice')} disabled />
+            <TextField
+              value={item?.name || ''}
+              label={t(type === 'group' ? 'groupDialog' : 'sharedDevice')}
+              disabled
+            />
             <TextField
               label={t('userExpirationTime')}
-              type="date"
-              value={expiration}
+              type="datetime-local"
+              value={
+                share ? dayjs(share.expiration).locale('en').format('YYYY-MM-DDTHH:mm') : expiration
+              }
               onChange={(e) => setExpiration(e.target.value)}
+              disabled={loading || !!share}
             />
-            <Button variant="outlined" color="primary" onClick={handleShare}>
-              {t('reportShow')}
-            </Button>
+            {share ? (
+              <Button variant="outlined" color="error" onClick={() => setRemoving(true)}>
+                {t('sharedRemove')}
+              </Button>
+            ) : (
+              <Button variant="outlined" color="primary" onClick={handleShare} disabled={loading}>
+                {t('reportShow')}
+              </Button>
+            )}
             <TextField
-              value={link || ''}
-              onChange={(e) => setLink(e.target.value)}
+              value={link}
               label={t('sharedLink')}
-              InputProps={{
-                readOnly: true,
-              }}
+              slotProps={{ input: { readOnly: true } }}
             />
+            <Button
+              variant="outlined"
+              color="primary"
+              onClick={() => setShowQr(true)}
+              disabled={!link}
+            >
+              {t('sharedQrCode')}
+            </Button>
           </AccordionDetails>
         </Accordion>
         <div className={classes.buttons}>
@@ -85,6 +123,16 @@ const SharePage = () => {
             {t('sharedCopy')}
           </Button>
         </div>
+        {link && <QrCodeDialog open={showQr} onClose={() => setShowQr(false)} value={link} />}
+        <RemoveDialog
+          open={removing}
+          endpoint={`share/${type}`}
+          itemId={id}
+          onResult={(removed) => {
+            if (removed) setShare(null);
+            setRemoving(false);
+          }}
+        />
       </Container>
     </PageLayout>
   );
