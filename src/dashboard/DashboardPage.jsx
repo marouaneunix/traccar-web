@@ -166,8 +166,8 @@ const DashboardPage = () => {
     [admin, wallet.data, settings],
   );
   const activity = useMemo(
-    () => aggregateActivity(report.summaries || [], report.trips || []),
-    [report.summaries, report.trips],
+    () => aggregateActivity(report.summaries || [], report.trips || [], report.daily || []),
+    [report.summaries, report.trips, report.daily],
   );
   const money = (amount, currency = 'MAD') =>
     new Intl.NumberFormat(language.replace('_', '-'), {
@@ -223,14 +223,29 @@ const DashboardPage = () => {
     };
     setReportState({ loading: true, queryKey });
     const loadActivity = async () => {
-      const [summaries, trips] = await Promise.allSettled([
-        fetchData(`api/reports/summary?${query}&daily=true`),
-        fetchData(`api/reports/trips?${query}`),
-      ]);
+      // Completed days come from the server's daily summaries, which stay after old positions
+      // are deleted. Only the part of the period after the last summarized day is read live.
+      let daily = null;
+      try {
+        daily = await fetchData(`api/dashboard/daily?${query}`);
+      } catch {
+        if (controller.signal.aborted) return;
+      }
+      const until = daily?.summarizedUntil ? dayjs(daily.summarizedUntil) : null;
+      const liveFrom = until && until.isAfter(dayjs(from)) ? until.toISOString() : from;
+      const liveQuery = new URLSearchParams({ deviceId, from: liveFrom, to });
+      const empty = { status: 'fulfilled', value: [] };
+      const [summaries, trips] = dayjs(liveFrom).isBefore(dayjs(to))
+        ? await Promise.allSettled([
+            fetchData(`api/reports/summary?${liveQuery}&daily=true`),
+            fetchData(`api/reports/trips?${liveQuery}`),
+          ])
+        : [empty, empty];
       if (!controller.signal.aborted)
         setReportState({
           loading: false,
           queryKey,
+          daily: daily?.days || [],
           summaries: summaries.status === 'fulfilled' ? summaries.value : null,
           trips: trips.status === 'fulfilled' ? trips.value : null,
           error: summaries.status === 'rejected' || trips.status === 'rejected',

@@ -201,17 +201,24 @@ export const aggregateWallet = (records, settings = {}, currency = 'MAD') => {
   };
 };
 
-export const aggregateActivity = (summaries, trips) => ({
-  distance: summaries.reduce((sum, item) => sum + (item.distance || 0), 0),
-  drivingHours: trips.reduce((sum, item) => sum + (item.duration || 0), 0) / 3600000,
-  activeDays: new Set(
-    summaries
-      .filter((item) => item.distance > 0)
-      .map((item) => dayjs(item.startTime).locale('en').format('YYYY-MM-DD')),
-  ).size,
-  tripCount: trips.length,
-  days: summaries.map((item) => ({
-    date: dayjs(item.startTime).locale('en').format('YYYY-MM-DD'),
-    distance: (item.distance || 0) / 1000,
-  })),
-});
+// Days that already have a server-side daily summary come from `daily` (kept after the detailed
+// positions are deleted); the rest of the period comes from the live summary and trips reports.
+export const aggregateActivity = (summaries, trips, daily = []) => {
+  const days = [
+    ...daily.map((item) => ({ date: item.summaryDay, distance: item.distance || 0 })),
+    ...summaries.map((item) => ({
+      date: dayjs(item.startTime).locale('en').format('YYYY-MM-DD'),
+      distance: item.distance || 0,
+    })),
+  ].sort((a, b) => a.date.localeCompare(b.date));
+  const drivingTime =
+    daily.reduce((sum, item) => sum + (item.drivingTime || 0), 0) +
+    trips.reduce((sum, item) => sum + (item.duration || 0), 0);
+  return {
+    distance: days.reduce((sum, item) => sum + item.distance, 0),
+    drivingHours: drivingTime / 3600000,
+    activeDays: new Set(days.filter((item) => item.distance > 0).map((item) => item.date)).size,
+    tripCount: daily.reduce((sum, item) => sum + (item.tripCount || 0), 0) + trips.length,
+    days: days.map((item) => ({ date: item.date, distance: item.distance / 1000 })),
+  };
+};

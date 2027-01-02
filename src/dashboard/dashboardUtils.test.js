@@ -175,3 +175,35 @@ test('vehicle activity uses trip duration, not engine hours, for driving time', 
   assert.equal(result.drivingHours, 2);
   assert.equal(result.activeDays, 1);
 });
+
+test('daily summaries and live reports add up without counting a day twice', () => {
+  const result = aggregateActivity(
+    [{ startTime: '2026-12-26T12:00:00Z', distance: 50000 }],
+    [{ duration: 1800000 }, { duration: 1800000 }],
+    [
+      { summaryDay: '2026-06-01', distance: 300000, drivingTime: 18000000, tripCount: 12 },
+      { summaryDay: '2026-06-02', distance: 0, drivingTime: 0, tripCount: 0 },
+    ],
+  );
+  assert.equal(result.distance, 350000);
+  assert.equal(result.drivingHours, 6);
+  assert.equal(result.activeDays, 2);
+  assert.equal(result.tripCount, 14);
+  assert.deepEqual(
+    result.days.map((day) => day.date),
+    ['2026-06-01', '2026-06-02', '2026-12-26'],
+  );
+  assert.equal(result.days[0].distance, 300);
+});
+
+test('activity works with daily summaries only', () => {
+  const result = aggregateActivity(
+    [],
+    [],
+    [{ summaryDay: '2026-05-01', distance: 120000, drivingTime: 7200000, tripCount: 3 }],
+  );
+  assert.equal(result.distance, 120000);
+  assert.equal(result.drivingHours, 2);
+  assert.equal(result.activeDays, 1);
+  assert.equal(result.tripCount, 3);
+});
